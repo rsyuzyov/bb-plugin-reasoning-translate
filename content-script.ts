@@ -4,7 +4,7 @@ const STYLE_ID = "bb-reasoning-translate-style";
 const TOOLBAR_ATTR = "data-bb-reasoning-translate-toolbar";
 const TRANSLATION_ATTR = "data-bb-reasoning-translation";
 const RPC_TIMEOUT_MS = 120_000;
-const DETAIL_SELECTOR = "div.whitespace-pre-wrap.break-words.border-l";
+const DETAIL_SELECTOR = "div.max-h-80.overflow-auto.border-l";
 
 interface ReasoningState {
   detail: HTMLElement;
@@ -79,12 +79,18 @@ export function isReasoningDetailElement(
   }
   if (element.hasAttribute(TRANSLATION_ATTR)) return false;
   const classList = element.classList;
+  if (
+    !classList.contains("max-h-80") ||
+    !classList.contains("overflow-auto") ||
+    !classList.contains("border-l")
+  ) {
+    return false;
+  }
   return (
-    classList.contains("whitespace-pre-wrap") &&
-    classList.contains("break-words") &&
-    classList.contains("border-l") &&
-    classList.contains("pl-3") &&
-    classList.contains("text-muted-foreground")
+    element.closest('[data-timeline-row-id*=":op:reasoning:"]') !== null ||
+    element.querySelector("[data-markdown-preview]") !== null ||
+    (classList.contains("whitespace-pre-wrap") &&
+      classList.contains("text-muted-foreground"))
   );
 }
 
@@ -221,11 +227,32 @@ function showSource(state: ReasoningState): void {
   updateStatus(state, null);
 }
 
+function detailSourceText(detail: HTMLElement): string {
+  const innerText =
+    typeof detail.innerText === "string" ? detail.innerText : "";
+  const text =
+    innerText.trim().length > 0 ? innerText : (detail.textContent ?? "");
+  return text.trim();
+}
+
 function showTranslation(state: ReasoningState): void {
   if (state.translation === null) return;
   const translationElement = ensureTranslationElement(state);
   translationElement.className = state.detail.className;
-  translationElement.textContent = state.translation;
+  translationElement.textContent = "";
+  const markdownPreview = state.detail.querySelector(
+    "[data-markdown-preview]",
+  );
+  if (markdownPreview instanceof HTMLElement) {
+    const rendered = document.createElement("div");
+    rendered.setAttribute("data-markdown-preview", "");
+    rendered.className = markdownPreview.className;
+    rendered.style.whiteSpace = "pre-wrap";
+    rendered.textContent = state.translation;
+    translationElement.append(rendered);
+  } else {
+    translationElement.textContent = state.translation;
+  }
   translationElement.style.display = "";
   state.detail.style.display = "none";
   state.translated = true;
@@ -255,7 +282,7 @@ async function handleClick(
     showSource(state);
     return;
   }
-  const sourceText = (state.detail.textContent ?? "").trim();
+  const sourceText = detailSourceText(state.detail);
   if (sourceText.length === 0) return;
   if (state.translation !== null && state.sourceText === sourceText) {
     showTranslation(state);

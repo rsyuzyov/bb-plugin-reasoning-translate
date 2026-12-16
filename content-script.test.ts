@@ -8,12 +8,20 @@ import {
 import { loadPluginApp } from "@get-bb/plugin-sdk/testing/app";
 
 const DETAIL_CLASS =
-  "max-h-80 overflow-auto whitespace-pre-wrap break-words ms-1.5 border-l border-border-seam pl-3 text-sm leading-relaxed text-muted-foreground";
+  "max-h-80 overflow-auto ms-1.5 border-l border-border-seam pl-3";
+const MARKDOWN_CLASS =
+  "max-w-none break-words text-sm leading-relaxed [&_[id]]:scroll-mt-12 text-muted-foreground";
 
 function createReasoningDetail(text: string): HTMLElement {
   const detail = document.createElement("div");
   detail.className = DETAIL_CLASS;
-  detail.textContent = text;
+  const preview = document.createElement("div");
+  preview.setAttribute("data-markdown-preview", "");
+  preview.className = MARKDOWN_CLASS;
+  const paragraph = document.createElement("p");
+  paragraph.textContent = text;
+  preview.append(paragraph);
+  detail.append(preview);
   return detail;
 }
 
@@ -113,7 +121,11 @@ describe("reasoning translate content script", () => {
     expect(translationElement?.textContent).toBe(
       "Переведённые размышления",
     );
-    expect(translationElement?.className).toContain("whitespace-pre-wrap");
+    expect(translationElement?.className).toBe(DETAIL_CLASS);
+    expect(
+      translationElement?.querySelector("[data-markdown-preview]")
+        ?.className,
+    ).toBe(MARKDOWN_CLASS);
 
     button.click();
     expect(button.textContent).toBe("translate");
@@ -154,7 +166,9 @@ describe("reasoning translate content script", () => {
     await vi.waitFor(() => {
       expect(button.textContent).toBe("source");
     });
-    detail.textContent = "Second version";
+    const previewText = detail.querySelector("p");
+    if (previewText === null) throw new Error("missing reasoning paragraph");
+    previewText.textContent = "Second version";
     expect(
       document.querySelector("[data-bb-reasoning-translation]")?.textContent,
     ).toBe("Первая версия");
