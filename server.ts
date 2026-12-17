@@ -78,6 +78,32 @@ function parseStoredLanguage(raw: unknown): string {
   return parsed.success ? parsed.data.language : SYSTEM_LANGUAGE;
 }
 
+function supportedReasoningFallback(
+  error: unknown,
+  selection: TranslationModelSelection,
+): string | null {
+  const message = errorMessage(error);
+  if (
+    !message.includes("does not support") ||
+    !message.includes("reasoning level")
+  ) {
+    return null;
+  }
+  const match = /Supported reasoning levels:\s*([^.\n]+)/iu.exec(message);
+  if (match === null) return null;
+  const levels = (match[1] ?? "")
+    .split(",")
+    .map((level) => level.trim())
+    .filter((level) => level.length > 0);
+  if (levels.length === 0 || levels.includes(selection.reasoningLevel)) {
+    return null;
+  }
+  for (const level of ["low", "medium", "high", "xhigh", "max"]) {
+    if (levels.includes(level)) return level;
+  }
+  return levels[0] ?? null;
+}
+
 export default async function reasoningTranslatePlugin(
   bb: BbPluginApi,
 ): Promise<void> {
@@ -396,41 +422,70 @@ export default async function reasoningTranslatePlugin(
       const targetLanguage = resolveTargetLanguage(input.systemLanguage);
       if (modelConfiguration.mode === "selected") {
         const selectedConfiguration = modelConfiguration;
+        let selectedError: unknown;
+        let selectedSelection = selectedConfiguration.selection;
         try {
           return await translateUsingModel({
             projectId: sourceThread.projectId,
             environmentId,
             sourceText: input.text,
             targetLanguage,
-            selection: selectedConfiguration.selection,
+            selection: selectedSelection,
             signal,
           });
         } catch (error) {
           if (signal.aborted) throw abortError();
-          bb.log.warn(
-            `Selected translation model failed (${selectedConfiguration.selection.providerId}/${selectedConfiguration.selection.model}); falling back to the thread model: ${errorMessage(error)}`,
+          const reasoningLevel = supportedReasoningFallback(
+            error,
+            selectedSelection,
           );
-          const fallback = await resolveThreadModel(
-            input.threadId,
-            sourceThread.providerId,
-            environmentId,
-            signal,
-          );
-          if (
-            fallback.providerId === selectedConfiguration.selection.providerId &&
-            fallback.model === selectedConfiguration.selection.model
-          ) {
-            throw error;
+          if (reasoningLevel !== null) {
+            selectedSelection = { ...selectedSelection, reasoningLevel };
+            bb.log.warn(
+              `Selected model ${selectedSelection.providerId}/${selectedSelection.model} rejected reasoning level; retrying with ${reasoningLevel}`,
+            );
+            try {
+              return await translateUsingModel({
+                projectId: sourceThread.projectId,
+                environmentId,
+                sourceText: input.text,
+                targetLanguage,
+                selection: selectedSelection,
+                signal,
+              });
+            } catch (retryError) {
+              selectedError = retryError;
+            }
+          } else {
+            selectedError = error;
           }
-          return await translateUsingModel({
-            projectId: sourceThread.projectId,
-            environmentId,
-            sourceText: input.text,
-            targetLanguage,
-            selection: fallback,
-            signal,
-          });
         }
+        if (signal.aborted) throw abortError();
+        bb.log.warn(
+          `Selected translation model failed (${selectedSelection.providerId}/${selectedSelection.model}); falling back to the thread model: ${errorMessage(selectedError)}`,
+        );
+        const fallback = await resolveThreadModel(
+          input.threadId,
+          sourceThread.providerId,
+          environmentId,
+          signal,
+        );
+        if (
+          fallback.providerId === selectedSelection.providerId &&
+          fallback.model === selectedSelection.model
+        ) {
+          throw selectedError instanceof Error
+            ? selectedError
+            : new Error(errorMessage(selectedError));
+        }
+        return await translateUsingModel({
+          projectId: sourceThread.projectId,
+          environmentId,
+          sourceText: input.text,
+          targetLanguage,
+          selection: fallback,
+          signal,
+        });
       }
       const selection = await resolveThreadModel(
         input.threadId,
