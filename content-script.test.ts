@@ -38,12 +38,13 @@ function setupReasoningRow(threadId: string, text: string): HTMLElement {
   return detail;
 }
 
-function stubTranslateFetch(translations: string[]) {
+function stubTranslateFetch(translations: string[], language = "Russian") {
   let index = 0;
   const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
     const request = JSON.parse(String(init?.body)) as {
       text: string;
       threadId: string;
+      systemLanguage: string;
     };
     const translation = translations[Math.min(index, translations.length - 1)];
     index += 1;
@@ -55,6 +56,7 @@ function stubTranslateFetch(translations: string[]) {
         result: {
           translation: translation ?? request.text,
           model: "model-y",
+          language,
           cached: false,
         },
       }),
@@ -68,6 +70,7 @@ afterEach(() => {
   document.body.innerHTML = "";
   document.head.innerHTML = "";
   vi.unstubAllGlobals();
+  Reflect.deleteProperty(window.navigator, "language");
   window.history.replaceState({}, "", "/");
 });
 
@@ -86,7 +89,11 @@ describe("reasoning translate content script", () => {
     expect(extractThreadId(detail)).toBe("thr_source");
   });
 
-  it("translates on click, toggles between source and translation, and caches in the DOM", async () => {
+  it("translates on click, toggles between source and translation, and sends the system language", async () => {
+    Object.defineProperty(window.navigator, "language", {
+      configurable: true,
+      value: "ru-RU",
+    });
     const detail = setupReasoningRow("thr_source", "Original reasoning");
     const fetchMock = stubTranslateFetch(["Переведённые размышления"]);
     const controller = new AbortController();
@@ -113,7 +120,9 @@ describe("reasoning translate content script", () => {
     expect(JSON.parse(String(init?.body))).toEqual({
       text: "Original reasoning",
       threadId: "thr_source",
+      systemLanguage: "ru-RU",
     });
+    expect(button.title).toBe("Translated into Russian with model-y");
     expect(detail.style.display).toBe("none");
     const translationElement = document.querySelector<HTMLElement>(
       "[data-bb-reasoning-translation]",
@@ -136,7 +145,7 @@ describe("reasoning translate content script", () => {
     await vi.waitFor(() => {
       expect(button.textContent).toBe("source");
     });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(translationElement?.style.display).toBe("");
 
     dispose();
@@ -150,6 +159,10 @@ describe("reasoning translate content script", () => {
   });
 
   it("re-translates when the source text changed while translated", async () => {
+    Object.defineProperty(window.navigator, "language", {
+      configurable: true,
+      value: "ru-RU",
+    });
     const detail = setupReasoningRow("thr_source", "First version");
     const fetchMock = stubTranslateFetch(["Первая версия", "Вторая версия"]);
     const controller = new AbortController();
@@ -189,6 +202,10 @@ describe("reasoning translate content script", () => {
   });
 
   it("uses the route thread id for a live reasoning indicator without a row", async () => {
+    Object.defineProperty(window.navigator, "language", {
+      configurable: true,
+      value: "ru-RU",
+    });
     window.history.replaceState({}, "", "/threads/thr_live");
     document.body.innerHTML = "";
     const detail = createReasoningDetail("Live thought");
@@ -212,6 +229,7 @@ describe("reasoning translate content script", () => {
     ).toEqual({
       text: "Live thought",
       threadId: "thr_live",
+      systemLanguage: "ru-RU",
     });
     dispose();
   });

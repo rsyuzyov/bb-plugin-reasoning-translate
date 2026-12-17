@@ -6,10 +6,17 @@ import {
   useSdk,
 } from "@get-bb/plugin-sdk/app";
 import type {
+  LanguageConfiguration,
   reasoningTranslateRpcContract,
   TranslationModelConfiguration,
   TranslationModelSelection,
 } from "./contract";
+import {
+  SYSTEM_LANGUAGE,
+  SUPPORTED_LANGUAGES,
+  languageNameForCode,
+  resolveSystemLanguage,
+} from "./languages";
 
 type SaveState = "idle" | "saving" | "saved" | "error";
 
@@ -98,20 +105,26 @@ export function ReasoningTranslateSettings() {
   const sdk = useSdk();
   const [configuration, setConfiguration] =
     useState<TranslationModelConfiguration | null>(null);
+  const [languageConfiguration, setLanguageConfiguration] =
+    useState<LanguageConfiguration | null>(null);
   const [pickerValue, setPickerValue] =
     useState<ExperimentalProviderModelPickerValue | null>(null);
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [error, setError] = useState<string | null>(null);
+  const [systemLocale] = useState(() => resolveSystemLanguage());
 
   useEffect(() => {
     let active = true;
-    void rpc
-      .call("getModelConfiguration")
-      .then((loaded) => {
+    void Promise.all([
+      rpc.call("getModelConfiguration"),
+      rpc.call("getLanguageConfiguration"),
+    ])
+      .then(([loadedConfiguration, loadedLanguage]) => {
         if (!active) return;
-        setConfiguration(loaded);
-        if (loaded.mode === "selected") {
-          setPickerValue(selectionToPickerValue(loaded.selection));
+        setConfiguration(loadedConfiguration);
+        setLanguageConfiguration(loadedLanguage);
+        if (loadedConfiguration.mode === "selected") {
+          setPickerValue(selectionToPickerValue(loadedConfiguration.selection));
         }
         setSaveState("saved");
       })
@@ -124,6 +137,24 @@ export function ReasoningTranslateSettings() {
       active = false;
     };
   }, [rpc]);
+
+  async function saveLanguage(next: string): Promise<void> {
+    const previous = languageConfiguration;
+    setLanguageConfiguration({ language: next });
+    setSaveState("saving");
+    setError(null);
+    try {
+      const saved = await rpc.call("setLanguageConfiguration", {
+        language: next,
+      });
+      setLanguageConfiguration(saved);
+      setSaveState("saved");
+    } catch (saveError) {
+      setLanguageConfiguration(previous);
+      setError(errorMessage(saveError));
+      setSaveState("error");
+    }
+  }
 
   async function save(next: TranslationModelConfiguration): Promise<void> {
     const previous = configuration;
@@ -177,16 +208,59 @@ export function ReasoningTranslateSettings() {
     });
   }
 
-  if (configuration === null) {
+  if (configuration === null || languageConfiguration === null) {
     return (
       <div className="text-sm text-muted-foreground" role="status">
-        {error ?? "Loading translation model settings…"}
+        {error ?? "Loading translation settings…"}
       </div>
     );
   }
 
+  const languageOptions =
+    languageConfiguration.language === SYSTEM_LANGUAGE ||
+    SUPPORTED_LANGUAGES.some(
+      (language) => language.code === languageConfiguration.language,
+    )
+      ? SUPPORTED_LANGUAGES
+      : [
+          {
+            code: languageConfiguration.language,
+            name: languageNameForCode(languageConfiguration.language),
+          },
+          ...SUPPORTED_LANGUAGES,
+        ];
+
   return (
     <div className="w-full space-y-4">
+      <div className="space-y-2 rounded-lg border border-border p-4">
+        <label
+          htmlFor="bb-reasoning-translate-language"
+          className="block text-sm font-medium"
+        >
+          Translation language
+        </label>
+        <p className="text-xs text-muted-foreground">
+          System language uses the language of the device or browser showing the
+          reasoning block (currently {systemLocale}). Choose a specific language
+          to translate into it everywhere.
+        </p>
+        <select
+          id="bb-reasoning-translate-language"
+          className="h-8 w-full max-w-xs rounded-md border border-border bg-background px-2 text-sm"
+          value={languageConfiguration.language}
+          disabled={saveState === "saving"}
+          onChange={(event) => void saveLanguage(event.target.value)}
+        >
+          <option value={SYSTEM_LANGUAGE}>
+            System language ({systemLocale})
+          </option>
+          {languageOptions.map((language) => (
+            <option key={language.code} value={language.code}>
+              {language.name}
+            </option>
+          ))}
+        </select>
+      </div>
       <div className="space-y-3 rounded-lg border border-border p-4">
         <label className="flex cursor-pointer items-start gap-3">
           <input
@@ -221,7 +295,7 @@ export function ReasoningTranslateSettings() {
             <span className="block text-sm font-medium">Selected model</span>
             <span className="block text-xs text-muted-foreground">
               Pick a model available in BB. The translation runs in a hidden
-              helper thread and is cached by text and model.
+              helper thread and is cached by text, target language, and model.
             </span>
           </span>
         </label>

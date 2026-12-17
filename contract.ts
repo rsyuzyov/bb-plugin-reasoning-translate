@@ -3,6 +3,17 @@ import { z } from "zod";
 
 export const MAX_TRANSLATION_TEXT_LENGTH = 32_000;
 
+export const targetLanguageSettingSchema = z.string().trim().min(1).max(64);
+
+export const languageConfigurationSchema = z
+  .object({
+    language: targetLanguageSettingSchema,
+  })
+  .strict();
+export type LanguageConfiguration = z.infer<
+  typeof languageConfigurationSchema
+>;
+
 export const translationModelSelectionSchema = z
   .object({
     providerId: z.string().trim().min(1),
@@ -35,6 +46,7 @@ export const translationResultSchema = z
   .object({
     translation: z.string(),
     model: z.string(),
+    language: z.string(),
     cached: z.boolean(),
   })
   .strict();
@@ -46,6 +58,7 @@ export const reasoningTranslateRpcContract = defineRpcContract({
       .object({
         text: z.string().trim().min(1).max(MAX_TRANSLATION_TEXT_LENGTH),
         threadId: z.string().trim().min(1),
+        systemLanguage: z.string().trim().min(1).max(64).optional(),
       })
       .strict(),
     output: translationResultSchema,
@@ -57,5 +70,13 @@ export const reasoningTranslateRpcContract = defineRpcContract({
   setModelConfiguration: {
     input: translationModelConfigurationSchema,
     output: translationModelConfigurationSchema,
+  },
+  getLanguageConfiguration: {
+    input: z.null(),
+    output: languageConfigurationSchema,
+  },
+  setLanguageConfiguration: {
+    input: languageConfigurationSchema,
+    output: languageConfigurationSchema,
   },
 });

@@ -98,6 +98,19 @@ describe("reasoning translate server", () => {
     await expect(
       host.bb.storage.kv.get("modelConfiguration"),
     ).resolves.toEqual(configuration);
+
+    await expect(
+      host.harness.callRpc("getLanguageConfiguration", null),
+    ).resolves.toEqual({ language: "system" });
+    await expect(
+      host.harness.callRpc("setLanguageConfiguration", { language: "de" }),
+    ).resolves.toEqual({ language: "de" });
+    await expect(
+      host.harness.callRpc("getLanguageConfiguration", null),
+    ).resolves.toEqual({ language: "de" });
+    await expect(
+      host.bb.storage.kv.get("languageConfiguration"),
+    ).resolves.toEqual({ language: "de" });
   });
 
   it("translates with a selected model in a hidden helper thread and caches the result", async () => {
@@ -117,6 +130,7 @@ describe("reasoning translate server", () => {
     const translationPromise = host.harness.callRpc("translate", {
       text: "Hello world",
       threadId: SOURCE_THREAD_ID,
+      systemLanguage: "ru-RU",
     });
     await vi.waitFor(() => {
       expect(spawn).toHaveBeenCalledTimes(1);
@@ -126,7 +140,9 @@ describe("reasoning translate server", () => {
         {
           projectId: "proj_1",
           environment: { type: "reuse", environmentId: "env_1" },
-          prompt: expect.stringContaining("<reasoning_text>\nHello world\n</reasoning_text>"),
+          prompt: expect.stringMatching(
+            /into Russian[\s\S]*<reasoning_text>\nHello world\n<\/reasoning_text>/u,
+          ),
           title: "Translate reasoning",
           visibility: "hidden",
           providerId: "provider-x",
@@ -147,6 +163,7 @@ describe("reasoning translate server", () => {
     await expect(translationPromise).resolves.toEqual({
       translation: "Привет, мир",
       model: "model-y",
+      language: "Russian",
       cached: false,
     });
     expect(host.harness.inspection.sdk.callsTo("threads.delete")).toHaveLength(
@@ -157,10 +174,12 @@ describe("reasoning translate server", () => {
       host.harness.callRpc("translate", {
         text: "Hello world",
         threadId: SOURCE_THREAD_ID,
+        systemLanguage: "ru-RU",
       }),
     ).resolves.toEqual({
       translation: "Привет, мир",
       model: "model-y",
+      language: "Russian",
       cached: true,
     });
     expect(spawn).toHaveBeenCalledTimes(1);
@@ -207,6 +226,7 @@ describe("reasoning translate server", () => {
     const translationPromise = host.harness.callRpc("translate", {
       text: "Reasoning text",
       threadId: SOURCE_THREAD_ID,
+      systemLanguage: "ru-RU",
     });
     await vi.waitFor(() => {
       expect(spawn).toHaveBeenCalledTimes(1);
@@ -226,6 +246,7 @@ describe("reasoning translate server", () => {
         providerId: "acp-test",
         model: "thread-model",
         reasoningLevel: "low",
+        prompt: expect.stringMatching(/into Russian/u),
       }),
     );
 
@@ -236,6 +257,47 @@ describe("reasoning translate server", () => {
     await expect(translationPromise).resolves.toEqual({
       translation: "Текст размышлений",
       model: "thread-model",
+      language: "Russian",
+      cached: false,
+    });
+  });
+
+  it("translates into the configured language instead of the system language", async () => {
+    const spawn = vi.fn(async () =>
+      makeThreadResponse({ ...activeHelperThread }),
+    );
+    const host = await loadHost({ spawn });
+    await host.harness.callRpc("setModelConfiguration", {
+      mode: "selected",
+      selection: {
+        providerId: "provider-x",
+        model: "model-y",
+        reasoningLevel: "low",
+      },
+    });
+    await host.harness.callRpc("setLanguageConfiguration", { language: "de" });
+
+    const translationPromise = host.harness.callRpc("translate", {
+      text: "Hello world",
+      threadId: SOURCE_THREAD_ID,
+      systemLanguage: "ru-RU",
+    });
+    await vi.waitFor(() => {
+      expect(spawn).toHaveBeenCalledTimes(1);
+    });
+    expect(spawn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prompt: expect.stringContaining("into German"),
+      }),
+    );
+    await host.harness.emitThreadEvent("thread.idle", {
+      thread: makeThreadResponse({ id: HELPER_THREAD_ID, status: "idle" }),
+      lastAssistantText: "Hallo Welt",
+    });
+    await expect(translationPromise).resolves.toEqual({
+      translation: "Hallo Welt",
+      model: "model-y",
+      language: "German",
       cached: false,
     });
   });

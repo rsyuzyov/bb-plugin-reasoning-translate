@@ -20,6 +20,7 @@
     "server.ts",
     "app.tsx",
     "contract.ts",
+    "languages.ts",
     "settings.tsx",
     "content-script.ts",
     "lib",

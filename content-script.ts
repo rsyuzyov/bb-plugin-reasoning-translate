@@ -1,4 +1,5 @@
 import type { TranslationResult } from "./contract";
+import { resolveSystemLanguage } from "./languages";
 
 const STYLE_ID = "bb-reasoning-translate-style";
 const TOOLBAR_ATTR = "data-bb-reasoning-translate-toolbar";
@@ -12,7 +13,6 @@ interface ReasoningState {
   button: HTMLButtonElement;
   status: HTMLSpanElement;
   translationElement: HTMLElement | null;
-  sourceText: string | null;
   translation: string | null;
   translated: boolean;
   loading: boolean;
@@ -128,20 +128,22 @@ function parseTranslationResult(body: unknown): TranslationResult | null {
   if (typeof result !== "object" || result === null) return null;
   const translation = Reflect.get(result, "translation");
   const model = Reflect.get(result, "model");
+  const language = Reflect.get(result, "language");
   const cached = Reflect.get(result, "cached");
   if (
     typeof translation !== "string" ||
     typeof model !== "string" ||
+    typeof language !== "string" ||
     typeof cached !== "boolean"
   ) {
     return null;
   }
-  return { translation, model, cached };
+  return { translation, model, language, cached };
 }
 
 async function callTranslateRpc(
   pluginId: string,
-  input: { text: string; threadId: string },
+  input: { text: string; threadId: string; systemLanguage: string },
   signal: AbortSignal,
 ): Promise<TranslationResult> {
   const controller = new AbortController();
@@ -284,10 +286,6 @@ async function handleClick(
   }
   const sourceText = detailSourceText(state.detail);
   if (sourceText.length === 0) return;
-  if (state.translation !== null && state.sourceText === sourceText) {
-    showTranslation(state);
-    return;
-  }
   const threadId = extractThreadId(state.detail);
   if (threadId === null) {
     updateStatus(state, "Could not determine the current thread.");
@@ -305,17 +303,16 @@ async function handleClick(
   try {
     const result = await callTranslateRpc(
       pluginId,
-      { text: sourceText, threadId },
+      { text: sourceText, threadId, systemLanguage: resolveSystemLanguage() },
       request.signal,
     );
     if (signal.aborted || !state.detail.isConnected) return;
-    state.sourceText = sourceText;
     state.translation = result.translation;
     state.loading = false;
     state.request = null;
     state.button.disabled = false;
     showTranslation(state);
-    state.button.title = `Translated with ${result.model}`;
+    state.button.title = `Translated into ${result.language} with ${result.model}`;
   } catch (error) {
     if (signal.aborted || request.signal.aborted) return;
     if (!state.detail.isConnected) return;
@@ -365,7 +362,6 @@ export function mountReasoningTranslateContentScript(options: {
       button,
       status,
       translationElement: null,
-      sourceText: null,
       translation: null,
       translated: false,
       loading: false,

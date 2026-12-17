@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-reasoning-translate",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -20,7 +20,7 @@
   },
   "bb": {
     "name": "Reasoning Translate",
-    "description": "Translate reasoning blocks on demand without changing the transcript.",
+    "description": "Translate reasoning blocks on demand into your language without changing the transcript.",
     "branding": {
       "icon": "./icon.svg"
     },
