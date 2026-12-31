@@ -172,10 +172,16 @@ export function ReasoningTranslateSettings() {
     }
   }
 
-  async function selectMode(mode: "thread" | "selected"): Promise<void> {
+  async function selectMode(
+    mode: "thread" | "selected" | "google",
+  ): Promise<void> {
     if (configuration?.mode === mode) return;
     if (mode === "thread") {
       await save({ mode: "thread" });
+      return;
+    }
+    if (mode === "google") {
+      await save({ mode: "google" });
       return;
     }
     let nextValue = pickerValue;
@@ -309,6 +315,26 @@ export function ReasoningTranslateSettings() {
             />
           </div>
         ) : null}
+        <label className="flex cursor-pointer items-start gap-3">
+          <input
+            type="radio"
+            name="bb-reasoning-translate-mode"
+            className="mt-1"
+            checked={configuration.mode === "google"}
+            disabled={saveState === "saving"}
+            onChange={() => void selectMode("google")}
+          />
+          <span>
+            <span className="block text-sm font-medium">
+              Google Translate (free)
+            </span>
+            <span className="block text-xs text-muted-foreground">
+              Use Google Translate&apos;s free web endpoint without an API key.
+              The reasoning text is sent to Google; if it fails, the plugin
+              falls back to the current thread model.
+            </span>
+          </span>
+        </label>
       </div>
       <div className="flex min-h-5 justify-end" aria-live="polite">
         {error !== null ? (

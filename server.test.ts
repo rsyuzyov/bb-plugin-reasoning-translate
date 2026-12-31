@@ -301,4 +301,99 @@ describe("reasoning translate server", () => {
       cached: false,
     });
   });
+
+  it("translates with Google Translate without spawning a helper thread and caches the result", async () => {
+    const spawn = vi.fn(async () =>
+      makeThreadResponse({ ...activeHelperThread }),
+    );
+    const host = await loadHost({ spawn });
+    await host.harness.callRpc("setModelConfiguration", { mode: "google" });
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => [
+        [["Привет, мир", "Hello world", null, null, 10]],
+        null,
+        "en",
+      ],
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const input = {
+      text: "Hello world",
+      threadId: SOURCE_THREAD_ID,
+      systemLanguage: "ru-RU",
+    };
+    await expect(host.harness.callRpc("translate", input)).resolves.toEqual({
+      translation: "Привет, мир",
+      model: "Google Translate",
+      language: "Russian",
+      cached: false,
+    });
+    expect(spawn).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [rawUrl, init] = fetchMock.mock.calls[0]!;
+    const url = new URL(String(rawUrl));
+    expect(url.searchParams.get("tl")).toBe("ru");
+    expect(new URLSearchParams(String(init?.body)).get("q")).toBe(
+      "Hello world",
+    );
+
+    await expect(host.harness.callRpc("translate", input)).resolves.toEqual({
+      translation: "Привет, мир",
+      model: "Google Translate",
+      language: "Russian",
+      cached: true,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back to the thread model when Google Translate fails", async () => {
+    const spawn = vi.fn(async () =>
+      makeThreadResponse({ ...activeHelperThread }),
+    );
+    const defaultExecutionOptions = vi.fn(async () => ({
+      model: "thread-model",
+      serviceTier: "default",
+      reasoningLevel: "max",
+      permissionMode: "full",
+      source: "client/turn/requested",
+    }));
+    const host = await loadHost({ spawn, defaultExecutionOptions });
+    await host.harness.callRpc("setModelConfiguration", { mode: "google" });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: false,
+        status: 429,
+        json: async () => ({}),
+      })),
+    );
+
+    const translationPromise = host.harness.callRpc("translate", {
+      text: "Hello world",
+      threadId: SOURCE_THREAD_ID,
+      systemLanguage: "ru-RU",
+    });
+    await vi.waitFor(() => {
+      expect(spawn).toHaveBeenCalledTimes(1);
+    });
+    expect(spawn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        providerId: "acp-test",
+        model: "thread-model",
+        prompt: expect.stringMatching(/into Russian/u),
+      }),
+    );
+    await host.harness.emitThreadEvent("thread.idle", {
+      thread: makeThreadResponse({ id: HELPER_THREAD_ID, status: "idle" }),
+      lastAssistantText: "Перевод модели",
+    });
+    await expect(translationPromise).resolves.toEqual({
+      translation: "Перевод модели",
+      model: "thread-model",
+      language: "Russian",
+      cached: false,
+    });
+  });
 });

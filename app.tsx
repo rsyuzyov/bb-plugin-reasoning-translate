@@ -11,9 +11,9 @@ export default definePluginApp((app) => {
   });
   app.slots.settingsSection({
     id: "translation-model",
-    title: "Translation model",
+    title: "Translation engine",
     description:
-      "Choose which model translates reasoning blocks. Translation changes only the displayed block; the thread transcript stays untouched.",
+      "Choose whether BB models or Google Translate translate reasoning blocks. Translation changes only the displayed block; the thread transcript stays untouched.",
     component: ReasoningTranslateSettings,
   });
 });

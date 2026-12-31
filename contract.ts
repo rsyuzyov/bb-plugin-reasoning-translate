@@ -36,6 +36,7 @@ export const translationModelConfigurationSchema = z.discriminatedUnion(
         selection: translationModelSelectionSchema,
       })
       .strict(),
+    z.object({ mode: z.literal("google") }).strict(),
   ],
 );
 export type TranslationModelConfiguration = z.infer<

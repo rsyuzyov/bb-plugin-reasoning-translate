@@ -46,4 +46,30 @@ describe("reasoning translate settings", () => {
     });
     expect((select as HTMLSelectElement).value).toBe("de");
   });
+
+  it("saves Google Translate as the translation engine", async () => {
+    const slot = renderSlot(
+      app.settingsSections[0]!,
+      {},
+      {
+        rpc: {
+          getModelConfiguration: () => ({ mode: "thread" }),
+          getLanguageConfiguration: () => ({ language: "system" }),
+          setModelConfiguration: (input) => input,
+          setLanguageConfiguration: (input) => input,
+        },
+      },
+    );
+    const radio = await slot.findByRole("radio", {
+      name: /Google Translate \(free\)/u,
+    });
+    fireEvent.click(radio);
+    await waitFor(() => {
+      expect(slot.rpcCalls).toContainEqual({
+        method: "setModelConfiguration",
+        input: { mode: "google" },
+      });
+    });
+    expect((radio as HTMLInputElement).checked).toBe(true);
+  });
 });

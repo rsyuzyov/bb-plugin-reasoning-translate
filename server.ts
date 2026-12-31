@@ -13,6 +13,10 @@ import {
   languageNameForCode,
   normalizeLanguageCode,
 } from "./languages";
+import {
+  GOOGLE_TRANSLATE_MODEL,
+  translateTextWithGoogle,
+} from "./google-translate";
 
 const MODEL_CONFIGURATION_KEY = "modelConfiguration";
 const LANGUAGE_CONFIGURATION_KEY = "languageConfiguration";
@@ -59,6 +63,21 @@ function translationCacheKey(
     .update(selection.reasoningLevel)
     .update("\0")
     .update(selection.serviceTier ?? "")
+    .update("\0")
+    .update(languageCode)
+    .update("\0")
+    .update(text)
+    .digest("hex");
+}
+
+function googleTranslationCacheKey(
+  text: string,
+  languageCode: string,
+): string {
+  return createHash("sha256")
+    .update("engine")
+    .update("\0")
+    .update("google-translate")
     .update("\0")
     .update(languageCode)
     .update("\0")
@@ -409,6 +428,38 @@ export default async function reasoningTranslatePlugin(
     };
   }
 
+  async function translateUsingGoogle(args: {
+    sourceText: string;
+    targetLanguage: { code: string; name: string };
+    signal: AbortSignal;
+  }): Promise<TranslationResult> {
+    const cacheKey = googleTranslationCacheKey(
+      args.sourceText,
+      args.targetLanguage.code,
+    );
+    const cached = readCachedTranslation(cacheKey);
+    if (cached !== null) {
+      return {
+        translation: cached,
+        model: GOOGLE_TRANSLATE_MODEL,
+        language: args.targetLanguage.name,
+        cached: true,
+      };
+    }
+    const translation = await translateTextWithGoogle({
+      text: args.sourceText,
+      targetLanguageCode: args.targetLanguage.code,
+      signal: args.signal,
+    });
+    writeCachedTranslation(cacheKey, translation, GOOGLE_TRANSLATE_MODEL);
+    return {
+      translation,
+      model: GOOGLE_TRANSLATE_MODEL,
+      language: args.targetLanguage.name,
+      cached: false,
+    };
+  }
+
   bb.rpc.register(reasoningTranslateRpcContract, {
     translate: async (input, context) => {
       const signal = context.experimental_signal;
@@ -416,10 +467,55 @@ export default async function reasoningTranslatePlugin(
         threadId: input.threadId,
       });
       const environmentId = sourceThread.environmentId;
+      const targetLanguage = resolveTargetLanguage(input.systemLanguage);
+      if (modelConfiguration.mode === "google") {
+        let googleError: unknown;
+        try {
+          return await translateUsingGoogle({
+            sourceText: input.text,
+            targetLanguage,
+            signal,
+          });
+        } catch (error) {
+          if (signal.aborted) throw abortError();
+          googleError = error;
+        }
+        bb.log.warn(
+          `Google Translate failed; falling back to the thread model: ${errorMessage(googleError)}`,
+        );
+        if (environmentId === null) {
+          throw googleError instanceof Error
+            ? googleError
+            : new Error(errorMessage(googleError));
+        }
+        try {
+          const fallback = await resolveThreadModel(
+            input.threadId,
+            sourceThread.providerId,
+            environmentId,
+            signal,
+          );
+          return await translateUsingModel({
+            projectId: sourceThread.projectId,
+            environmentId,
+            sourceText: input.text,
+            targetLanguage,
+            selection: fallback,
+            signal,
+          });
+        } catch (fallbackError) {
+          if (signal.aborted) throw abortError();
+          bb.log.warn(
+            `Fallback to the thread model after Google Translate failed: ${errorMessage(fallbackError)}`,
+          );
+          throw googleError instanceof Error
+            ? googleError
+            : new Error(errorMessage(googleError));
+        }
+      }
       if (environmentId === null) {
         throw new Error("This thread has no workspace environment yet.");
       }
-      const targetLanguage = resolveTargetLanguage(input.systemLanguage);
       if (modelConfiguration.mode === "selected") {
         const selectedConfiguration = modelConfiguration;
         let selectedError: unknown;
