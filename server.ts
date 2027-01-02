@@ -79,6 +79,8 @@ function googleTranslationCacheKey(
     .update("\0")
     .update("google-translate")
     .update("\0")
+    .update("v2")
+    .update("\0")
     .update(languageCode)
     .update("\0")
     .update(text)
